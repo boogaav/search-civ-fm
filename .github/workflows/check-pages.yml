@@ -1,5 +1,7 @@
 name: Check Searchlight Pages certificate
 on:
+  schedule:
+    - cron: '26,56 * 13,14 12 *'
   workflow_dispatch:
   push:
     paths: ['.github/workflows/check-pages.yml']
@@ -8,19 +10,22 @@ permissions:
   contents: read
 jobs:
   check:
+    if: github.event_name != 'schedule' || startsWith(github.event.schedule, '26')
     runs-on: ubuntu-latest
     steps:
-      - name: Check domain and request Pages rebuild if certificate missing
+      - name: Verify hostname before enabling HTTPS
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [ "$(date -u +%Y%m%d)" -gt 20261214 ]; then exit 0; fi
           endpoint="repos/$GITHUB_REPOSITORY/pages"
           gh api "$endpoint" > "$RUNNER_TEMP/pages.json"
           jq '{cname,status,https_enforced,https_certificate,build_type}' "$RUNNER_TEMP/pages.json"
           test "$(jq -r .cname "$RUNNER_TEMP/pages.json")" = search.civ.fm
-          if curl -fsSL --max-time 15 https://search.civ.fm/ | grep -q Searchlight; then
+          if jq -e '.https_enforced == true' "$RUNNER_TEMP/pages.json"; then exit 0; fi
+          if curl -fsSL --max-time 15 https://search.civ.fm/ | grep Searchlight >/dev/null; then
             gh api -X PUT "$endpoint" -F https_enforced=true
-          elif [ "$(jq -r .build_type "$RUNNER_TEMP/pages.json")" = legacy ]; then
-            gh api -X POST "$endpoint/builds" --jq .status
+          else
+            echo "::warning::Certificate or dashboard pending"
           fi
